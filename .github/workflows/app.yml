@@ -2,7 +2,7 @@ name: Build MY PLAN app
 
 on:
   push:
-    paths: ['MyPlan-2.2-code.zip', 'fix/**']
+    paths: ['MyPlan-2.4-code.zip', 'fix24/**']
   workflow_dispatch:
 
 permissions:
@@ -14,10 +14,10 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Open the code and add the updates
+      - name: Open the code and add any fixes
         run: |
-          unzip -q MyPlan-2.2-code.zip
-          for update in fix/*.patch; do patch -p1 -d app < "$update"; done
+          unzip -q MyPlan-2.4-code.zip
+          if [ -d fix24 ]; then for fix in fix24/*.patch; do patch -p1 -d app < "$fix"; done; fi
       - name: Build and package
         working-directory: app
         run: |
@@ -26,6 +26,8 @@ jobs:
           xcodebuild build -project MyPlan.xcodeproj -scheme MyPlan -configuration Release -destination "generic/platform=iOS" -derivedDataPath build CODE_SIGNING_ALLOWED=NO
           mkdir Payload
           cp -R build/Build/Products/Release-iphoneos/MyPlan.app Payload/
+          # Siri can't recognise the phrases without this file.
+          test -n "$(find Payload/MyPlan.app -name nlu.lzfse)"
           # Name the shared folder, so that the signing tool sets it up for the app and its widget.
           for part in Payload/MyPlan.app/PlugIns/MyPlanWidget.appex Payload/MyPlan.app; do
             codesign --force --sign - --entitlements Entitlements/MyPlan.entitlements "$part"
@@ -33,6 +35,6 @@ jobs:
           zip -qry MyPlan.ipa Payload
       - uses: actions/upload-artifact@v4
         with:
-          name: MyPlan-2.3
+          name: MyPlan-2.4
           path: app/MyPlan.ipa
           if-no-files-found: error
