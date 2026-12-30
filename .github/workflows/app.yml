@@ -14,10 +14,10 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Open the code
+      - name: Open the code and add the updates
         run: |
           unzip -q MyPlan-2.2-code.zip
-          if [ -d fix ]; then cp -R fix/. app/; fi
+          for update in fix/*.patch; do patch -p1 -d app < "$update"; done
       - name: Build and package
         working-directory: app
         run: |
@@ -33,6 +33,6 @@ jobs:
           zip -qry MyPlan.ipa Payload
       - uses: actions/upload-artifact@v4
         with:
-          name: MyPlan-2.2
+          name: MyPlan-2.3
           path: app/MyPlan.ipa
           if-no-files-found: error
