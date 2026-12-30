@@ -1,0 +1,153 @@
+--- a/Sources/Files.swift
++++ b/Sources/Files.swift
+@@ -81,0 +82,3 @@
++        /// Set for Siri entries only: out, in or event.
++        var kind: String?
++        var amount: Double?
+--- /dev/null
++++ b/Sources/VoiceCommands.swift
+@@ -0,0 +1,114 @@
++import AppIntents
++import Foundation
++import UIKit
++
++/// Siri commands. They only add records, ask before saving, and need an unlocked iPhone.
++/// Siri never reads out balances, cards or the emergency card.
++private enum Voice {
++    static func dayAndTime(_ date: Date) -> (day: String, time: String) {
++        let format = DateFormatter()
++        format.calendar = Calendar(identifier: .gregorian)
++        format.locale = Locale(identifier: "en_US_POSIX")
++        format.dateFormat = "yyyy-MM-dd"
++        let day = format.string(from: date)
++        format.dateFormat = "HH:mm"
++        return (day, format.string(from: date))
++    }
++
++    static func text(_ amount: Double) -> String {
++        amount.formatted(.number.precision(.fractionLength(0...2)))
++    }
++
++    /// Leaves the entry for the app, which puts it into the records the next time it is open.
++    @MainActor
++    static func save(_ kind: String, _ text: String, amount: Double?, date: Date) throws {
++        let moment = dayAndTime(date)
++        let note = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))
++        try Inbox.add(Inbox.Item(
++            id: UUID().uuidString, text: note, day: moment.day, time: moment.time, kind: kind, amount: amount))
++        if UIApplication.shared.applicationState == .active {
++            NotificationCenter.default.post(name: Inbox.changed, object: nil)
++        }
++    }
++}
++
++struct AddSpendingIntent: AppIntent {
++    static let title: LocalizedStringResource = "Add Spending"
++    static let description: IntentDescription? = IntentDescription("Adds money you spent to MY PLAN.")
++    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
++
++    @Parameter(title: "Amount", requestValueDialog: "How much did you spend?")
++    var amount: Double
++
++    @Parameter(title: "What for", requestValueDialog: "What was it for?")
++    var note: String
++
++    @MainActor
++    func perform() async throws -> some IntentResult & ProvidesDialog {
++        guard amount > 0 else { return .result(dialog: "That amount doesn't look right, so nothing was saved.") }
++        try await requestConfirmation(result: .result(dialog: "Spent \(Voice.text(amount)) on \(note). Save it?"))
++        try Voice.save("out", note, amount: amount, date: Date())
++        return .result(dialog: "Saved.")
++    }
++}
++
++struct AddIncomeIntent: AppIntent {
++    static let title: LocalizedStringResource = "Add Income"
++    static let description: IntentDescription? = IntentDescription("Adds money you received to MY PLAN.")
++    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
++
++    @Parameter(title: "Amount", requestValueDialog: "How much did you receive?")
++    var amount: Double
++
++    @Parameter(title: "From", requestValueDialog: "What was it for?")
++    var note: String
++
++    @MainActor
++    func perform() async throws -> some IntentResult & ProvidesDialog {
++        guard amount > 0 else { return .result(dialog: "That amount doesn't look right, so nothing was saved.") }
++        try await requestConfirmation(result: .result(dialog: "Received \(Voice.text(amount)) for \(note). Save it?"))
++        try Voice.save("in", note, amount: amount, date: Date())
++        return .result(dialog: "Saved.")
++    }
++}
++
++struct AddEventIntent: AppIntent {
++    static let title: LocalizedStringResource = "Add Reminder"
++    static let description: IntentDescription? = IntentDescription("Adds a reminder to the MY PLAN calendar.")
++    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
++
++    @Parameter(title: "Reminder", requestValueDialog: "What should I remind you about?")
++    var name: String
++
++    @Parameter(title: "When", requestValueDialog: "What day and time?")
++    var date: Date
++
++    @MainActor
++    func perform() async throws -> some IntentResult & ProvidesDialog {
++        guard date > Date() else { return .result(dialog: "That time has already passed, so nothing was saved.") }
++        let when = date.formatted(date: .complete, time: .shortened)
++        try await requestConfirmation(result: .result(dialog: "\(name), \(when). Save it?"))
++        try Voice.save("event", name, amount: nil, date: date)
++        return .result(dialog: "Saved. Open MY PLAN once to turn on its reminders.")
++    }
++}
++
++struct MyPlanShortcuts: AppShortcutsProvider {
++    static var appShortcuts: [AppShortcut] {
++        AppShortcut(
++            intent: AddSpendingIntent(),
++            phrases: [
++                "Add spending in \(.applicationName)", "Add spending to \(.applicationName)",
++                "Add an expense in \(.applicationName)", "Add an expense to \(.applicationName)"
++            ],
++            shortTitle: "Add Spending", systemImageName: "arrow.up.right")
++        AppShortcut(
++            intent: AddIncomeIntent(),
++            phrases: ["Add income in \(.applicationName)", "Add income to \(.applicationName)"],
++            shortTitle: "Add Income", systemImageName: "arrow.down.left")
++        AppShortcut(
++            intent: AddEventIntent(),
++            phrases: ["Add a reminder in \(.applicationName)", "Add a reminder to \(.applicationName)"],
++            shortTitle: "Add Reminder", systemImageName: "calendar.badge.plus")
++    }
++}
+--- a/Sources/WebController.swift
++++ b/Sources/WebController.swift
+@@ -102 +102,4 @@
+-        items.map { ["id": $0.id, "text": $0.text, "day": $0.day, "time": $0.time] }
++        items.map {
++            ["id": $0.id, "text": $0.text, "day": $0.day, "time": $0.time,
++             "kind": $0.kind ?? "", "amt": $0.amount ?? 0]
++        }
+--- a/Web/app.js
++++ b/Web/app.js
+@@ -148,0 +149,7 @@
++// Entries spoken to Siri. The words choose the category and the account, and every payment stays marked "Check this".
++const VW={Food:/\b(lunch|dinner|breakfast|tea|coffee|food|rice|meal|snacks?|groceries|restaurant|kottu)\b/,Transport:/\b(bus|train|taxi|tuk|uber|pickme|petrol|diesel|fuel|parking)\b/,Health:/\b(doctor|medicines?|pharmacy|hospital|clinic)\b/,Bills:/\b(phone bill|electricity|water bill|internet|reload|rent)\b/,Shopping:/\b(clothes|shirt|shoes|shopping)\b/};
++const spoken=x=>{const h=' '+skey(x.text)+' ',has=n=>skey(n)&&h.includes(' '+skey(n)+' ');if(x.kind==='event'){S.events.push({id:sid(),title:x.text,date:x.day,time:x.time,c:'blue',icon:'flag',rep:''});return}
++const o=x.kind==='in'?S.icats:S.cats,ks=shopOf(x.text,x.kind),sub=Object.keys(o).flatMap(c=>(S.subs[c]||[]).map(s=>[c,s])).find(([,s])=>has(s)),w=x.kind==='out'&&Object.keys(VW).find(c=>o[c]&&VW[c].test(h)),c=ks&&o[ks.cat]?ks.cat:Object.keys(o).find(has)||sub?.[0]||w||(x.kind==='in'?(o['Other income']?'Other income':Object.keys(o)[0]):'Other');
++const a=S.accts.filter(a=>a.type!=='person'&&has(a.name)).sort((a,b)=>b.name.length-a.name.length)[0],by0=t=>S.accts.find(a=>a.type===t);
++S.list.push({id:sid(),t:x.kind,amt:x.amt,cat:c,...(ks&&o[ks.cat]&&ks.sub?{sub:ks.sub}:sub&&sub[0]===c?{sub:sub[1]}:{}),acc:(a||by0(x.kind==='in'?'bank':'cash')||by0('cash')||S.accts[0]).id,date:x.day,note:x.text,check:true})};
++{const bank=window.planInbox;window.planInbox=items=>{S.seen||=[];const v=items.filter(x=>x.kind),b=items.filter(x=>!x.kind),fresh=v.filter(x=>!S.seen.includes(x.id));fresh.forEach(x=>{S.seen.push(x.id);spoken(x)});if(b.length)bank(b);if(v.length){persist();post({type:'inboxDone',ids:v.map(x=>x.id)});if(!S.form&&!S.te&&!S.tt)draw();if(fresh.length){const n=fresh.length;say(n===1?'Added from Siri':n+' entries added from Siri',n===1?fresh[0].text:'Open Money and Calendar to check them.');setTimeout(check,4700)}}}}
+--- a/project.yml
++++ b/project.yml
+@@ -21,2 +21,2 @@
+-        MARKETING_VERSION: "2.2"
+-        CURRENT_PROJECT_VERSION: "4"
++        MARKETING_VERSION: "2.3"
++        CURRENT_PROJECT_VERSION: "5"
+@@ -52,2 +52,2 @@
+-        MARKETING_VERSION: "2.2"
+-        CURRENT_PROJECT_VERSION: "4"
++        MARKETING_VERSION: "2.3"
++        CURRENT_PROJECT_VERSION: "5"
