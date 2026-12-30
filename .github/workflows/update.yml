@@ -1,0 +1,36 @@
+name: Build MY PLAN update
+
+on:
+  push:
+    paths: ['.github/workflows/update.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Put the app together
+        run: |
+          awk "/<<'PART'/{f=1;next} /^ *PART\$/{f=0} f" .github/workflows/build.yml | tr -d ' \n' | base64 --decode > app.zip
+          unzip -q app.zip -d project
+          cp -R patch/. project/
+          sed -i '' 's/MARKETING_VERSION: .*/MARKETING_VERSION: "2.1"/; s/CURRENT_PROJECT_VERSION: .*/CURRENT_PROJECT_VERSION: "3"/' project/project.yml
+      - name: Build and package
+        working-directory: project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+          xcodebuild build -project MyPlan.xcodeproj -scheme MyPlan -configuration Release -destination "generic/platform=iOS" -derivedDataPath build CODE_SIGNING_ALLOWED=NO
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/MyPlan.app Payload/
+          zip -qr MyPlan.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MyPlan-2.1
+          path: project/MyPlan.ipa
+          if-no-files-found: error
