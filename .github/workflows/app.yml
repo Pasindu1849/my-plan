@@ -1,0 +1,38 @@
+name: Build MY PLAN app
+
+on:
+  push:
+    paths: ['MyPlan-2.2-code.zip', 'fix/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Open the code
+        run: |
+          unzip -q MyPlan-2.2-code.zip
+          if [ -d fix ]; then cp -R fix/. app/; fi
+      - name: Build and package
+        working-directory: app
+        run: |
+          brew install xcodegen
+          xcodegen generate
+          xcodebuild build -project MyPlan.xcodeproj -scheme MyPlan -configuration Release -destination "generic/platform=iOS" -derivedDataPath build CODE_SIGNING_ALLOWED=NO
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/MyPlan.app Payload/
+          # Name the shared folder, so that the signing tool sets it up for the app and its widget.
+          for part in Payload/MyPlan.app/PlugIns/MyPlanWidget.appex Payload/MyPlan.app; do
+            codesign --force --sign - --entitlements Entitlements/MyPlan.entitlements "$part"
+          done
+          zip -qry MyPlan.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MyPlan-2.2
+          path: app/MyPlan.ipa
+          if-no-files-found: error
