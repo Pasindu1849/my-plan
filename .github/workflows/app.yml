@@ -2,7 +2,7 @@ name: Build MY PLAN app
 
 on:
   push:
-    paths: ['MyPlan-2.4-code.zip', 'fix24/**']
+    paths: ['MyPlan-2.5-code.zip', 'fix25/**']
   workflow_dispatch:
 
 permissions:
@@ -16,8 +16,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Open the code and add any fixes
         run: |
-          unzip -q MyPlan-2.4-code.zip
-          if [ -d fix24 ]; then for fix in fix24/*.patch; do patch -p1 -d app < "$fix"; done; fi
+          unzip -q MyPlan-2.5-code.zip
+          if [ -d fix25 ]; then for fix in fix25/*.patch; do patch -p1 -d app < "$fix"; done; fi
       - name: Build and package
         working-directory: app
         run: |
@@ -35,6 +35,6 @@ jobs:
           zip -qry MyPlan.ipa Payload
       - uses: actions/upload-artifact@v4
         with:
-          name: MyPlan-2.4
+          name: MyPlan-2.5
           path: app/MyPlan.ipa
           if-no-files-found: error
